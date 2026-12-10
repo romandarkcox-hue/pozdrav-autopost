@@ -1,0 +1,70 @@
+# Пост дня для «Своими словами» (pozdrav-tut.ru): в 9:00 по Москве картинка-открытка с поздравлением
+# → Telegram-канал и сообщество ВКонтакте. Пост за день выходит один раз: дата записывается
+# в журнал data/autopost-state.json, повторный запуск в тот же день ничего не публикует.
+# Запускают два будильника: расписание GitHub и cron-job.org (GitHub иногда пропускает запуски или опаздывает).
+
+name: Пост дня 9:00
+
+on:
+  schedule:
+    # 06:00 UTC = 9:00 МСК.
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      to_me:
+        description: "Проверка: прислать пост завтрашнего дня мне в личку (канал и ВК не трогать)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: autopost
+  cancel-in-progress: false
+
+permissions:
+  contents: write # чтобы закоммитить журнал постов
+
+jobs:
+  post:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Забрать код
+        uses: actions/checkout@v4
+        with:
+          ref: main # свежий main, чтобы увидеть запись соседнего запуска
+
+      - name: Установить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Установить Pillow
+        run: pip install pillow
+
+      - name: Проверка — пост мне в личку
+        if: inputs.to_me
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT: ${{ secrets.OWNER_CHAT }}
+        run: |
+          cp data/autopost-state.json /tmp/state.json
+          AUTOPOST_STATE=/tmp/state.json python seo/autopost.py --force --date "$(TZ=Europe/Moscow date -d tomorrow +%F)"
+
+      - name: Опубликовать пост дня
+        if: ${{ !inputs.to_me }}
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT }}
+          VK_TOKEN: ${{ secrets.VK_TOKEN }}
+          VK_GROUP_ID: ${{ secrets.VK_GROUP_ID }}
+          VK_USER_TOKEN: ${{ secrets.VK_USER_TOKEN }}
+          AUTOPOST_STATE: data/autopost-state.json
+        run: python seo/autopost.py
+
+      - name: Записать в журнал
+        if: ${{ !inputs.to_me }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add data/autopost-state.json
+          git diff --cached --quiet || { git commit -m "Пост $(TZ=Europe/Moscow date +%F)"; git push; }
